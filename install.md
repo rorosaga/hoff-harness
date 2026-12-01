@@ -57,7 +57,8 @@ the run to allow.
   "mcpServers": {
     "hoff-harness": {
       "command": "/opt/homebrew/bin/uv",
-      "args": ["run", "--script", "--quiet", "/Users/YOU/.claude/skills/hoff-harness/scripts/hoff-harness", "mcp"]
+      "args": ["run", "--script", "--quiet", "--cache-dir", "/Users/YOU/Library/Caches/hoff-harness/uv",
+               "/Users/YOU/.claude/skills/hoff-harness/scripts/hoff-harness", "mcp"]
     }
   }
 }
@@ -68,13 +69,19 @@ Use the full paths (`which uv`), then restart the app. macOS asks once whether
 is what needs Accessibility and Screen Recording. Keep in mind that this covers
 anything else you run with uv.
 
+The `--cache-dir` keeps hoff in a uv cache of its own. Without it, the uv that
+runs the server holds the lock on uv's shared cache for as long as the app is
+open, and `uv cache prune` or `uv cache clean` waits on it. `hoff-harness doctor`
+warns when an entry lacks it. The server quits when the app does.
+
 ChatGPT connects only to remote MCP servers, not to one on your Mac, so it can't
 use hoff-harness yet.
 
 ## Requirements
 
 - macOS 14 or later, and [uv](https://docs.astral.sh/uv). The first run installs
-  PyObjC into uv's cache, which takes a few seconds.
+  a pinned PyObjC into hoff's own uv cache (`~/Library/Caches/hoff-harness/uv`,
+  about 20 MB), which takes a few seconds.
 - **Accessibility** and **Screen Recording** permission (System Settings >
   Privacy & Security) for the app your agent runs in: your terminal, Cursor, or
   the Claude desktop app.
