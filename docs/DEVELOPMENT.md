@@ -34,7 +34,7 @@ grants. `hoff-harness doctor` checks them all.
 | `.claude-plugin/plugin.json`, `marketplace.json` | The plugin, and a marketplace of one: `/plugin marketplace add rorosaga/hoff-harness`. Checked with `claude plugin validate .` |
 | `hooks/hooks.json` | SessionStart (`start`) and UserPromptSubmit (`context`), through `${CLAUDE_PLUGIN_ROOT}`. |
 | `skills/hoff-harness/SKILL.md` | What the agent reads. Runs the script as `${CLAUDE_SKILL_DIR}/scripts/hoff-harness`. |
-| `skills/hoff-harness/scripts/hoff-harness` | Everything: the CLI and, with `_serve`, the overlay. A uv script with inline dependencies. |
+| `skills/hoff-harness/scripts/hoff-harness` | Everything: the CLI and, with `_serve`, the overlay. A uv script with pinned inline dependencies; its first lines are also a shell preamble that runs it through uv with hoff's own cache (`~/Library/Caches/hoff-harness/uv`). |
 | `skills/hoff-harness/scripts/pointer.py` | The pointer's shape and motion, vendored unchanged from macos-harness. |
 | `skills/hoff-harness/scripts/statusline.sh` | Claude Code's status line: the waiting clip count, in plain shell (it runs every second). Reads `keys-hint`, written by the overlay from config.json. |
 | `static/banner.svg` | The README banner: an SMIL animation (cursor glide, bubble, loop drawn, status line). |

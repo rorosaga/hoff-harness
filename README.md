@@ -63,8 +63,10 @@ agent (*"use cmd+shift for marking"*); they live in
 
 - **macOS 14 or later.** It uses the macOS accessibility API and AppKit
   windows, so it doesn't run on Linux or Windows.
-- **[uv](https://docs.astral.sh/uv).** The first run installs PyObjC into uv's
-  cache, which takes a few seconds.
+- **[uv](https://docs.astral.sh/uv).** The first run installs a pinned PyObjC
+  into hoff's own uv cache (`~/Library/Caches/hoff-harness/uv`, about 20 MB),
+  which takes a few seconds. hoff never holds uv's shared cache, so `uv cache
+  prune` is never stuck waiting on it.
 - **Accessibility** and **Screen Recording** permission for the app your agent
   runs in: your terminal, Cursor, or the Claude app for its Code tab (System
   Settings > Privacy & Security). `hoff-harness doctor` checks both,

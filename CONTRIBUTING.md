@@ -14,6 +14,7 @@ hoff-harness doctor
 ```
 
 After changing the overlay, restart it with `hoff-harness quit && hoff-harness start`.
+Dependencies are pinned in the script's header: bump them together.
 Crashes go to `~/Library/Caches/hoff-harness/overlay.log`.
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how it works, and the
 lessons behind the odd-looking parts.

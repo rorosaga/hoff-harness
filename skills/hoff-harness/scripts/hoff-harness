@@ -1,13 +1,25 @@
-#!/usr/bin/env -S uv run --script --quiet
+#!/bin/sh
 # /// script
 # requires-python = ">=3.11"
 # dependencies = [
-#   "pyobjc-framework-Cocoa",
-#   "pyobjc-framework-Quartz",
-#   "pyobjc-framework-ApplicationServices",
+#   "pyobjc-core==13.1",
+#   "pyobjc-framework-Cocoa==13.1",
+#   "pyobjc-framework-Quartz==13.1",
+#   "pyobjc-framework-ApplicationServices==13.1",
+#   "pyobjc-framework-CoreText==13.1",
 # ]
 # ///
-"""hoff-harness: a second cursor an agent drives, with a speech bubble.
+""":"
+for uv in uv /opt/homebrew/bin/uv "$HOME/.local/bin/uv" /usr/local/bin/uv; do
+  command -v "$uv" >/dev/null && exec "$uv" run --script --quiet --cache-dir "$HOME/Library/Caches/hoff-harness/uv" "$0" "$@"
+done
+echo "hoff-harness needs uv: brew install uv (or https://docs.astral.sh/uv)" >&2; exit 127
+"
+The lines above are for the shell: run as a program, this file starts itself through uv
+with a uv cache of its own, so a long-running hoff never locks uv's shared cache. The
+pinned versions keep that cache to one copy of PyObjC.
+
+hoff-harness: a second cursor an agent drives, with a speech bubble.
 
 The CLI side finds things (accessibility tree, screenshots) and sends one
 command per call to the overlay process. The overlay process draws the cursor,
@@ -46,6 +58,11 @@ STATE = os.path.expanduser("~/Library/Caches/hoff-harness")
 SOCK = os.path.join(STATE, "overlay.sock")
 LOCK = os.path.join(STATE, "overlay.lock")
 LOG = os.path.join(STATE, "overlay.log")
+# hoff's own uv cache (the --cache-dir at the top): a long-running hoff never
+# holds the lock on uv's shared cache, and pruning that cache never deletes the
+# environment a running overlay is using.
+UV_CACHE = os.path.join(STATE, "uv")
+
 
 ACCENT = (58 / 255, 118 / 255, 240 / 255)  # the ring and the marks: a blue that reads on light and dark
 TITLE_BLUE = (150 / 255, 190 / 255, 255 / 255)  # the step title, on the dark glass
@@ -405,6 +422,25 @@ def spawn() -> None:
             stdout=log,
             stderr=log,
         )
+
+
+def clean_stale_envs() -> None:
+    """Remove hoff's own script environments that nothing uses any more. uv makes one per
+    path the script is run by (the skill link, ~/.local/bin, a worktree), and older ones
+    linger in uv's shared cache from before hoff had a cache of its own."""
+    roots = {UV_CACHE, os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "uv")}
+    mine = os.path.realpath(sys.prefix)
+    running = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+    now = time.time()
+    for root in roots:
+        envs = os.path.join(root, "environments-v2")
+        with contextlib.suppress(OSError):
+            for name in os.listdir(envs):
+                path = os.path.join(envs, name)
+                if (not name.startswith("hoff-harness-") or os.path.realpath(path) == mine or path in running
+                        or now - os.stat(path).st_mtime < 600):  # in use, or uv may be making it right now
+                    continue
+                shutil.rmtree(path, ignore_errors=True)
 
 
 # --- the overlay process --------------------------------------------------------
@@ -2313,6 +2349,20 @@ def cmd_permissions() -> None:
     print(f"Opened System Settings. Turn on {host} under {' and '.join(missing)}, then quit and reopen {host}.")
 
 
+def desktop_mcp_without_cache() -> str:
+    """The Claude app's config file when it starts hoff-harness through uv's shared cache:
+    that uv then holds the shared cache's lock for as long as the app runs."""
+    path = os.path.expanduser("~/Library/Application Support/Claude/claude_desktop_config.json")
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        with open(path) as f:
+            servers = json.load(f).get("mcpServers") or {}
+        for v in servers.values():
+            args = [str(x) for x in v.get("args") or []]
+            if any(x.endswith("hoff-harness") for x in args) and "run" in args and "--cache-dir" not in args:
+                return path
+    return ""
+
+
 def cmd_doctor() -> int:
     """What works, what is missing, and how to fix it. Exit 0 when the core works."""
     ok = True
@@ -2328,6 +2378,12 @@ def cmd_doctor() -> int:
     line(bool(Quartz.CGPreflightScreenCaptureAccess()), "Screen Recording permission (marks, screenshots)",
          f"System Settings > Privacy & Security > Screen Recording: allow {host}, then restart it")
     line(shutil.which("uv") is not None, "uv", "brew install uv  (or https://docs.astral.sh/uv)")
+    line(os.path.realpath(sys.prefix).startswith(os.path.realpath(UV_CACHE) + os.sep),
+         "runs from its own uv cache (keeps uv's shared cache unlocked)",
+         f"run it by its path, or add --cache-dir {UV_CACHE} after `uv run`", needed=False)
+    stale = desktop_mcp_without_cache()
+    line(not stale, "Claude app's MCP entry uses hoff's own uv cache",
+         f"in {stale}, add \"--cache-dir\", \"{UV_CACHE}\" after \"run\" (install.md), then restart the app", needed=False)
     alive = bool(send({"cmd": "status"}))
     line(alive, "overlay running (needed for the mark keys)", "hoff-harness start", needed=False)
     conf = load_config()
@@ -2611,6 +2667,8 @@ def main() -> None:
             refresh_statusline()
         if not send({"cmd": "status"}):  # nobody answered: start one
             spawn()
+        with contextlib.suppress(OSError):
+            clean_stale_envs()
         missing = missing_permissions()
         if missing:  # said at the start of the session, not at the first failed command
             host = permission_host()

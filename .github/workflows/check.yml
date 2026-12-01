@@ -11,3 +11,18 @@ jobs:
         run: sh -n skills/hoff-harness/scripts/statusline.sh
       - name: JSON is valid
         run: for f in .claude-plugin/*.json hooks/hooks.json skills/hoff-harness/config.json; do python3 -m json.tool "$f" > /dev/null || exit 1; done
+      - name: Dependencies are pinned
+        run: |
+          python3 - <<'PY'
+          import re
+          head = open("skills/hoff-harness/scripts/hoff-harness").read().split("# ///")[1]
+          deps = re.findall(r'^#\s+"([^"]+)"', head, re.M)
+          loose = [d for d in deps if "==" not in d]
+          assert deps and not loose, f"unpinned: {loose}"
+          print("pinned:", deps)
+          PY
+      - uses: astral-sh/setup-uv@v6
+      - name: Runs as a program (its shell preamble, hoff's own uv cache)
+        run: skills/hoff-harness/scripts/hoff-harness --help && test -d "$HOME/Library/Caches/hoff-harness/uv/environments-v2"
+      - name: Runs through uv run --script (the MCP app config)
+        run: uv run --script --quiet skills/hoff-harness/scripts/hoff-harness --help
