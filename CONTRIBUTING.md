@@ -13,7 +13,8 @@ ln -sf  ~/code/hoff-harness/skills/hoff-harness/scripts/hoff-harness ~/.local/bi
 hoff-harness doctor
 ```
 
-After changing the overlay, restart it with `hoff-harness quit && hoff-harness start`.
+The overlay picks up a change to the script within 30 seconds of showing
+nothing; `hoff-harness quit && hoff-harness start` restarts it at once.
 Dependencies are pinned in the script's header: bump them together.
 Crashes go to `~/Library/Caches/hoff-harness/overlay.log`.
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how it works, and the
