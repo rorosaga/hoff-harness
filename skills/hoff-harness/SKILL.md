@@ -202,5 +202,6 @@ When the person wants different keys, edit `~/.config/hoff-harness/config.json`
 - Coordinates are screen points, origin at the top-left of the main display.
   Displays above or left of it have negative coordinates.
 - The overlay process starts on the first call (or at session start, with the
-  hook) and stays up while marking is on, so the mark keys work. `"$G" quit`
-  stops it.
+  hook) and stays up while marking is on, so the mark keys work. After an
+  update it replaces itself with the new version once it shows nothing.
+  `"$G" quit` stops it.

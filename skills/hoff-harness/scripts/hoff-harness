@@ -64,6 +64,17 @@ LOG = os.path.join(STATE, "overlay.log")
 UV_CACHE = os.path.join(STATE, "uv")
 
 
+def code_stamp() -> str:
+    """Which version of the code this is: an overlay started from older code is replaced."""
+    with contextlib.suppress(OSError):
+        here = os.path.dirname(os.path.realpath(__file__))
+        return "-".join(f"{st.st_mtime_ns:x}.{st.st_size:x}" for st in
+                        (os.stat(os.path.realpath(__file__)), os.stat(os.path.join(here, "pointer.py"))))
+    return ""
+
+
+CODE = code_stamp()
+
 ACCENT = (58 / 255, 118 / 255, 240 / 255)  # the ring and the marks: a blue that reads on light and dark
 TITLE_BLUE = (150 / 255, 190 / 255, 255 / 255)  # the step title, on the dark glass
 TINT_BLUE = (16 / 255, 30 / 255, 68 / 255)  # laid over the frosted glass of the bubble
@@ -424,6 +435,33 @@ def spawn() -> None:
         )
 
 
+def overlay_gone(timeout: float = 3.0) -> bool:
+    """True once no overlay holds the lock (it has exited), waiting up to timeout."""
+    deadline = time.monotonic() + timeout
+    with open(LOCK, "a") as f:
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(f, fcntl.LOCK_UN)
+                return True
+            except OSError:
+                if time.monotonic() > deadline:
+                    return False
+                time.sleep(0.05)
+
+
+def ensure_overlay() -> None:
+    """One overlay, running this version of the code: an older one that shows nothing
+    is replaced, so an update needs no restart."""
+    st = send({"cmd": "status"})
+    if not st:
+        spawn()
+    elif st.get("code") != CODE and not st.get("shown"):
+        send({"cmd": "quit"})
+        if overlay_gone():
+            spawn()
+
+
 def clean_stale_envs() -> None:
     """Remove hoff's own script environments that nothing uses any more. uv makes one per
     path the script is run by (the skill link, ~/.local/bin, a worktree), and older ones
@@ -570,7 +608,7 @@ class Scene:
         x, y = self.move["end"]
         arrive = max(0.0, self.began + self.move["arrive"] - now)
         ax, ay = self.cursor(now)  # where it is this instant, mid-glide included
-        return {"ok": True, "cursor": [round(x), round(y)], "at": [round(ax, 1), round(ay, 1)],
+        return {"ok": True, "code": CODE, "cursor": [round(x), round(y)], "at": [round(ax, 1), round(ay, 1)],
                 "arrive_in": round(arrive, 3), "shown": self.shown, "talking": bool(self.bubble),
                 "ring": [round(v, 1) for v in self.ring["rect"]] if self.ring else None}
 
@@ -1527,6 +1565,8 @@ class Overlay:
         self.windows: list = []
         self.layout: tuple = ()
         self.timer = None
+        self.held = None  # the lock and the socket, given up to a newer version
+        self.code_checked = time.monotonic()
         self.last_box = None
         self.pointer = pointer_panel()
         self.bubble = bubble_panel()
@@ -1636,6 +1676,22 @@ class Overlay:
             AppKit.NSApp.terminate_(None)
         return reply
 
+    def hand_over(self) -> None:
+        """Newer code is on disk (a git pull, a plugin update): start it and leave, so the
+        mark keys keep working on the new version without anyone restarting anything."""
+        uv = os.environ.get("UV") or shutil.which("uv")
+        if not uv:
+            return  # nothing to start it with: keep running the old code
+        lock, listener = self.held
+        with contextlib.suppress(OSError):
+            os.unlink(SOCK)
+        listener.close()
+        lock.close()  # frees the lock for the new overlay
+        with open(LOG, "a") as log:
+            subprocess.Popen([uv, "run", "--script", "--quiet", "--cache-dir", UV_CACHE, os.path.realpath(__file__), "start"],
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log)
+        AppKit.NSApp.terminate_(None)
+
     def schedule(self, wait: float) -> None:
         if self.timer is not None:
             self.timer.invalidate()
@@ -1647,9 +1703,15 @@ class Overlay:
         sc.tick(now)
         marking = self.marking
         marking.tick(now)
+        idle = not sc.shown and sc.alpha(now) <= 0 and not marking.busy(now)
         # With marks on it stays up: the mark keys only work while it runs.
-        if not self.conf["marks"] and not sc.shown and sc.alpha(now) <= 0 and now - sc.touched > IDLE_HIDDEN:
+        if not self.conf["marks"] and idle and now - sc.touched > IDLE_HIDDEN:
             AppKit.NSApp.terminate_(None)
+        if idle and now - self.code_checked > 30:
+            self.code_checked = now
+            new = code_stamp()
+            if new and new != CODE:
+                self.hand_over()
         busy = sc.busy(now) or marking.busy(now)
         self.order(now)
         self.place_pointer(now)
@@ -1791,6 +1853,7 @@ def serve() -> None:
     # Never in the Dock, and its panels never activate it.
     app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
     OVERLAY = Overlay()
+    OVERLAY.held = (lock, listener)
     main = AppKit.NSOperationQueue.mainQueue()
 
     def handle(conn: socket.socket) -> None:
@@ -1811,7 +1874,10 @@ def serve() -> None:
 
     def accept() -> None:
         while True:
-            conn, _ = listener.accept()
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return  # closed: handed over to a newer overlay
             threading.Thread(target=handle, args=(conn,), daemon=True).start()
 
     threading.Thread(target=accept, daemon=True).start()
@@ -2536,6 +2602,14 @@ def cmd_mcp() -> None:
     """A stdio MCP server (JSON-RPC, one message per line) for Claude Desktop, Cursor and
     other MCP clients. It starts the overlay, so marking works while the app is open."""
     os.environ["HOFF_MCP"] = "1"  # its commands name the right program in permission messages
+    parent = os.getppid()
+
+    def watch_parent() -> None:  # the app quit without closing our input: leave with it
+        while os.getppid() == parent:
+            time.sleep(5)
+        os._exit(0)
+
+    threading.Thread(target=watch_parent, daemon=True).start()
     subprocess.Popen([sys.executable, os.path.abspath(__file__), "start"], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for line in sys.stdin:
@@ -2665,8 +2739,7 @@ def main() -> None:
     elif a.cmd == "start":
         if os.path.exists(STATUSLINE):
             refresh_statusline()
-        if not send({"cmd": "status"}):  # nobody answered: start one
-            spawn()
+        ensure_overlay()
         with contextlib.suppress(OSError):
             clean_stale_envs()
         missing = missing_permissions()
